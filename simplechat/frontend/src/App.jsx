@@ -165,6 +165,10 @@ function ChatInterface({ signOut, user }) {
             placeholder="メッセージを入力..."
             disabled={loading}
             onKeyDown={(e) => {
+              // 日本語入力で変換を確定する Enter では送信しない。
+              // Chrome などは isComposing で判定できる。Safari は確定の Enter を
+              // 変換の終了後に送るため、isComposing が false になり keyCode 229 で判定する
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSubmit(e);
