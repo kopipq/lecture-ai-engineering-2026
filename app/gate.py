@@ -32,9 +32,21 @@ BASELINE = ROOT / "data" / "eval" / "lec08_baseline.json"
 MLFLOW_DIR = ROOT / ".cache" / "mlflow"
 EXPERIMENT = "lec08-gate"
 
+# 出典の頭「第N回・PDF」。CITATION と CITED_PAGES で共有し、片方だけ変わって判定がずれないようにする
+CITATION_HEAD = r"第\s*(\d+)\s*回\s*[・･、,]?\s*PDF\s*"
 # 回答の中の出典「第N回・PDF p.N」。N（回）を取り出す
-CITATION = re.compile(r"第\s*(\d+)\s*回\s*[・･、,]?\s*PDF\s*p\.?\s*\d+")
-CHECK_NAMES = {"citation": "出典", "searched": "検索", "no_search_error": "検索エラーなし", "expected_lecture": "根拠の回"}
+CITATION = re.compile(CITATION_HEAD + r"p\.?\s*\d+")
+# 第8回 宿題: 出典1つ分の回と、ページの並びを取り出す。例:「第2回・PDF p.51, 52」→ ("2", "p.51, 52")
+# 2つ目からのページは「p.」が省かれることがある。範囲（p.51-53）は両端を取る。
+# 「p.」のない数字は、直後が区切り・閉じかっこ・文末のときだけページとみなす。
+# 「p.52、3つの点」「p.52, 2 つの点」「p.52、2.5倍」の数字はページとして取らない
+PAGE_SEPARATOR = r"\s*(?:[,、，/／\-–〜~]|と)\s*"
+BARE_PAGE_END = r"(?=\s*(?:[,、，/／\-–〜~)）\]】。]|\.(?!\d)|$))"
+CITED_PAGES = re.compile(
+    CITATION_HEAD + r"(p\.?\s*\d+(?:" + PAGE_SEPARATOR + r"(?:p\.?\s*\d+|\d+" + BARE_PAGE_END + r"))*)"
+)
+CHECK_NAMES = {"citation": "出典", "searched": "検索", "no_search_error": "検索エラーなし", "expected_lecture": "根拠の回",
+               "cited_pages_retrieved": "出典のページ"}
 
 # 答えを決めるもの（モデル・指示・参照データ・行動・物差し）と、run に記録する項目の対応
 CATEGORIES = {
@@ -150,6 +162,13 @@ def stage0(current: dict, baseline: dict | None) -> bool:
 
 
 # ---------------------------------------------------------------- 段階1
+def cited_pages(answer: str) -> set[tuple[int, int]]:
+    """回答の出典から (回, ページ) を取り出す。例:「第2回・PDF p.51, 52」→ {(2, 51), (2, 52)}"""
+    return {(int(lecture), int(page))
+            for lecture, pages in CITED_PAGES.findall(answer)
+            for page in re.findall(r"\d+", pages)}
+
+
 def check_answer(answer: str, called: list[str], search_errors: list[str], expect_lecture: int,
                  retrieved: set[tuple[int, int]]) -> dict:
     """ルールで判定する。どれも LLM を呼ばずに決まる。
@@ -157,12 +176,14 @@ def check_answer(answer: str, called: list[str], search_errors: list[str], expec
     retrieved は、検索で取得したページの (回, ページ) の集まり。例: {(2, 51), (2, 52)}
     """
     cited = {int(n) for n in CITATION.findall(answer)}
-    # TODO(第8回 宿題・実装): 回答に書いたページが retrieved に含まれるかを確かめるルールを足そう
     return {
         "citation": bool(cited),
         "searched": "search_materials" in called,
         "no_search_error": not search_errors,
         "expected_lecture": expect_lecture in cited,
+        # 出典のページが、すべて検索で取得したページに含まれる（検索していないページを出典にしていない）。
+        # 出典がないときは合格のままにする。出典がないことの不合格は "citation" が受け持つ
+        "cited_pages_retrieved": cited_pages(answer) <= retrieved,
     }
 
 
@@ -247,6 +268,7 @@ def summarize(rounds: list[list[dict]]) -> dict:
         "pass_rate": statistics.mean(r["passed"] for r in flat),
         "citation_rate": rate("citation"),
         "expected_lecture_rate": rate("expected_lecture"),
+        "cited_pages_retrieved_rate": rate("cited_pages_retrieved"),
         "search_error_rate": 1 - rate("no_search_error"),
         "requests_per_question": per_question("requests"),
         "searches_per_question": per_question("searches"),

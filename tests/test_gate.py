@@ -35,6 +35,47 @@ def test_citation_rule():
     assert not gate.check_answer("（第3回・PDF p.12）", searched, [], 2, pages)["expected_lecture"]
 
 
+def test_cited_pages_rule():
+    """第8回 宿題: 出典のページが、検索で取得したページに含まれるかを確かめる。"""
+    searched = ["search_materials"]
+
+    def ok(answer: str, pages: set[tuple[int, int]]) -> bool:
+        return gate.check_answer(answer, searched, [], 2, pages)["cited_pages_retrieved"]
+
+    assert ok("固定します（第2回・PDF p.52）", {(2, 52)})
+    assert not ok("固定します（第2回・PDF p.99）", {(2, 52)})
+    # 回が違えば、同じページ番号でも検索したページではない
+    assert not ok("固定します（第3回・PDF p.52）", {(2, 52)})
+    # 1つの出典に複数のページ。続きのページの「p.」は省かれることがある
+    assert ok("（第2回・PDF p.51, p.52）", {(2, 51), (2, 52)})
+    assert not ok("（第2回・PDF p.51, p.52）", {(2, 52)})
+    assert ok("（第2回・PDF p.51, 52）", {(2, 51), (2, 52)})
+    assert not ok("（第2回・PDF p.51, 52）", {(2, 51)})
+    assert not ok("（第2回・PDF p.51 と p.52）", {(2, 51)})
+    assert not ok("（第2回・PDF p.51/52）", {(2, 51)})
+    # 範囲は両端のページを確かめる
+    assert not ok("（第2回・PDF p.51-53）", {(2, 51), (2, 52)})
+    # 1つのかっこに複数の回の出典。全角の数字も読む
+    assert ok("（第1回・PDF p.3、第2回・PDF p.5）", {(1, 3), (2, 5)})
+    assert not ok("（第1回・PDF p.3、第2回・PDF p.5）", {(1, 3)})
+    assert not ok("（第２回・PDF p.５２）", {(2, 51)})
+    # 出典のあとに続く文の数字は、ページとして取らない
+    assert ok("第2回・PDF p.52、3つの点を説明します", {(2, 52)})
+    assert ok("第2回・PDF p.52, 2 つの点を説明します", {(2, 52)})
+    assert ok("（第2回・PDF p.52、2.5倍）", {(2, 52)})
+    # 出典がないときの不合格は「出典」のルールが受け持つので、このルールは合格のまま
+    checks = gate.check_answer("固定します。", searched, [], 2, {(2, 52)})
+    assert checks["cited_pages_retrieved"] and not checks["citation"]
+
+
+def test_case_fails_when_citing_unretrieved_page(monkeypatch):
+    monkeypatch.setattr("app.retrieval.search", lambda *args, **kwargs: [HIT])
+    r = gate.run_case(agent_module.agent, CASE, fake_model("元の重みは固定します（第2回・PDF p.99）"))
+    assert not r["passed"]
+    assert r["checks"]["citation"] and r["checks"]["expected_lecture"]
+    assert not r["checks"]["cited_pages_retrieved"]
+
+
 def test_case_passes_with_citation(monkeypatch):
     monkeypatch.setattr("app.retrieval.search", lambda *args, **kwargs: [HIT])
     r = gate.run_case(agent_module.agent, CASE, fake_model("元の重みは固定します（第2回・PDF p.52）"))
