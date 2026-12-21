@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from app import tools
 
 
@@ -46,3 +48,38 @@ def test_default_question_of_lecture1_is_answerable_from_glossary():
     assert "3レベル" in DEFAULT_QUESTION
     hits = json.loads(tools.search_glossary("3レベル"))
     assert hits[0]["term"] == "宿題の3レベル"
+
+
+# --- 第6回 宿題（実装）: make_quiz と引数の範囲チェック ---
+
+
+def _lectures_with_terms() -> list[int]:
+    return sorted({e["lecture"] for e in tools.load_glossary()})
+
+
+def test_make_quiz_returns_question_and_answer_from_the_lecture():
+    quiz = json.loads(tools.make_quiz(2))
+    definitions = {e["term"]: e["definition"] for e in tools.load_glossary() if e["lecture"] == 2}
+
+    assert quiz["lecture"] == 2
+    assert quiz["term"] in definitions
+    assert quiz["term"] in quiz["question"]
+    assert quiz["answer"] == definitions[quiz["term"]]
+
+
+@pytest.mark.parametrize("lecture", [0, -1])
+def test_make_quiz_rejects_lecture_below_one(lecture):
+    message = tools.make_quiz(lecture)
+
+    assert "1 以上" in message
+    assert ", ".join(map(str, _lectures_with_terms())) in message  # 指定し直せる回を示す
+
+
+def test_make_quiz_reports_lecture_without_terms():
+    available = _lectures_with_terms()
+    missing = next(n for n in range(1, 100) if n not in available)  # 用語がまだない回（今は第5回）
+
+    for lecture in [missing, 99]:
+        message = tools.make_quiz(lecture)
+        assert f"第{lecture}回" in message
+        assert ", ".join(map(str, available)) in message
